@@ -29,11 +29,13 @@ struct MandalaTemplate: Identifiable {
     }
 
     /// The heading of a design's row in the gallery. Art pages are each their own design, shown in
-    /// two rows: mandalas and animals.
+    /// rows by theme: mandalas, animals, fantasy, and nature and things.
     var rowTitle: String {
         switch designID {
         case ArtPage.mandalas: return L.text("Mandalas")
         case ArtPage.animals: return L.text("Pattern animals")
+        case ArtPage.fantasy: return L.text("Fantasy")
+        case ArtPage.nature: return L.text("Nature and things")
         default: return localizedTitle
         }
     }

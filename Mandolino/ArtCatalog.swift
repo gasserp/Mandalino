@@ -18,9 +18,21 @@ enum ArtPage {
     ].enumerated().map {
         MandalaTemplate(id: $0.element.0, title: $0.element.1, symbol: "pawprint", difficulty: .art,
                         designID: animals, variation: $0.offset)
+    } + moreAnimals.enumerated().map {
+        MandalaTemplate(id: $0.element.id, title: $0.element.title, symbol: "pawprint", difficulty: .art,
+                        designID: animals, variation: 6 + $0.offset)
+    } + [(fantasy, fantasyPages), (nature, naturePages)].flatMap { designID, pages in
+        pages.enumerated().map {
+            MandalaTemplate(id: $0.element.id, title: $0.element.title, symbol: "sparkles", difficulty: .art,
+                            designID: designID, variation: $0.offset)
+        }
     }
 
     static func draw(_ id: String, in c: CGContext) {
+        if let page = morePages.first(where: { $0.id == id }) {
+            page.draw(c)
+            return
+        }
         switch id {
         case "art-lotus": lotus(c)
         case "art-paisley": paisleyMandala(c)
@@ -41,11 +53,11 @@ enum ArtPage {
 
 // MARK: Drawing helpers
 
-private let center = CGPoint(x: 500, y: 500)
-private let fine: CGFloat = 3.5
-private let bold: CGFloat = 6.5
+let center = CGPoint(x: 500, y: 500)
+let fine: CGFloat = 3.5
+let bold: CGFloat = 6.5
 
-private extension CGContext {
+extension CGContext {
     /// A closed shape painted white and outlined, so it covers whatever was drawn behind it.
     func shape(_ path: CGPath, width: CGFloat = fine) {
         setLineWidth(width)
@@ -114,7 +126,7 @@ private extension CGContext {
 
 /// A petal pointing up from the origin (y grows downward), from radius `r0` to `r1`.
 /// `round` 0 makes a pointed lotus tip, 1 a round tip.
-private func petal(_ r0: CGFloat, _ r1: CGFloat, width w: CGFloat, round: CGFloat = 0) -> CGPath {
+func petal(_ r0: CGFloat, _ r1: CGFloat, width w: CGFloat, round: CGFloat = 0) -> CGPath {
     let length = r1 - r0
     let path = CGMutablePath()
     path.move(to: CGPoint(x: 0, y: -r0))
@@ -133,7 +145,7 @@ private func petal(_ r0: CGFloat, _ r1: CGFloat, width w: CGFloat, round: CGFloa
 }
 
 /// A teardrop pointing up: round at radius `r0`, pointed at `r1`.
-private func teardrop(_ r0: CGFloat, _ r1: CGFloat, width w: CGFloat) -> CGPath {
+func teardrop(_ r0: CGFloat, _ r1: CGFloat, width w: CGFloat) -> CGPath {
     let path = CGMutablePath()
     let mid = r0 + w
     path.move(to: CGPoint(x: 0, y: -r1))
@@ -147,7 +159,7 @@ private func teardrop(_ r0: CGFloat, _ r1: CGFloat, width w: CGFloat) -> CGPath 
 }
 
 /// Half-circle bumps around a circle of radius `r`, each `depth` deep: a scalloped edge.
-private func scallops(_ r: CGFloat, count: Int, depth: CGFloat, at point: CGPoint = center) -> CGPath {
+func scallops(_ r: CGFloat, count: Int, depth: CGFloat, at point: CGPoint = center) -> CGPath {
     let path = CGMutablePath()
     for i in 0...count {
         let a = CGFloat(i) * 2 * .pi / CGFloat(count) - .pi / 2
@@ -166,7 +178,7 @@ private func scallops(_ r: CGFloat, count: Int, depth: CGFloat, at point: CGPoin
 
 /// A shape that is the same on both sides of the y axis: the curves trace its right half from
 /// `start` (on the axis) to the axis again, and the left half is their mirror image.
-private func symmetric(_ start: CGPoint, _ curves: [(CGPoint, CGPoint, CGPoint)]) -> CGPath {
+func symmetric(_ start: CGPoint, _ curves: [(CGPoint, CGPoint, CGPoint)]) -> CGPath {
     let path = CGMutablePath()
     path.move(to: start)
     var points = [start]
@@ -182,10 +194,10 @@ private func symmetric(_ start: CGPoint, _ curves: [(CGPoint, CGPoint, CGPoint)]
     return path
 }
 
-private func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
+func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x, y: y) }
 
 /// A heart with its point at radius `r0` and its two lobes reaching `r1`.
-private func heart(_ r0: CGFloat, _ r1: CGFloat, width w: CGFloat) -> CGPath {
+func heart(_ r0: CGFloat, _ r1: CGFloat, width w: CGFloat) -> CGPath {
     let h = r1 - r0
     return symmetric(p(0, -r0), [
         (p(w * 0.35, -r0 - h * 0.2), p(w, -r0 - h * 0.4), p(w, -r0 - h * 0.66)),
@@ -195,7 +207,7 @@ private func heart(_ r0: CGFloat, _ r1: CGFloat, width w: CGFloat) -> CGPath {
 }
 
 /// A paisley around the origin: a round body of radius `r` with a tail curling up and to the right.
-private func paisley(_ r: CGFloat) -> CGPath {
+func paisley(_ r: CGFloat) -> CGPath {
     let path = CGMutablePath()
     path.move(to: p(0, r))
     path.addCurve(to: p(-r, -r * 0.1), control1: p(-r * 0.58, r), control2: p(-r, r * 0.52))
@@ -206,7 +218,7 @@ private func paisley(_ r: CGFloat) -> CGPath {
     return path
 }
 
-private extension CGContext {
+extension CGContext {
     /// A paisley with an inner paisley, an eye with a pupil, and a crown of little dots around it.
     func paisleyMotif(_ r: CGFloat, dots: Bool = true) {
         if dots {
@@ -511,7 +523,7 @@ private func laceMandala(_ c: CGContext) {
 // MARK: Animal helpers
 
 /// Smooth curves through `points` (Catmull-Rom), continuing the path from where it is.
-private func smooth(_ path: CGMutablePath, _ points: [CGPoint]) {
+func smooth(_ path: CGMutablePath, _ points: [CGPoint]) {
     if path.isEmpty { path.move(to: points[0]) } else { path.addLine(to: points[0]) }
     for i in 0..<(points.count - 1) {
         let p0 = points[max(i - 1, 0)], p1 = points[i], p2 = points[i + 1], p3 = points[min(i + 2, points.count - 1)]
@@ -523,7 +535,7 @@ private func smooth(_ path: CGMutablePath, _ points: [CGPoint]) {
 /// A furry edge along `points`: pointed tufts sticking out to the left of the direction of travel
 /// (outward when a shape is traced clockwise), each swept the way the line runs, or against it when
 /// `backward` (for the mirrored side of a shape, so both sides sweep alike).
-private func fur(_ path: CGMutablePath, _ points: [CGPoint], tufts: Int, depth: CGFloat, backward: Bool = false) {
+func fur(_ path: CGMutablePath, _ points: [CGPoint], tufts: Int, depth: CGFloat, backward: Bool = false) {
     var along: [CGFloat] = [0]
     for (a, b) in zip(points, points.dropFirst()) { along.append(along.last! + hypot(b.x - a.x, b.y - a.y)) }
     func at(_ t: CGFloat) -> (point: CGPoint, normal: CGPoint) {
@@ -552,9 +564,9 @@ private func fur(_ path: CGMutablePath, _ points: [CGPoint], tufts: Int, depth: 
     }
 }
 
-private func mirrored(_ points: [CGPoint]) -> [CGPoint] { points.reversed().map { p(-$0.x, $0.y) } }
+func mirrored(_ points: [CGPoint]) -> [CGPoint] { points.reversed().map { p(-$0.x, $0.y) } }
 
-private extension CGContext {
+extension CGContext {
     /// Draws a motif on the right of the page's middle line and again mirrored on the left.
     /// Inside, x = 0 is the middle of the page.
     func bothSides(_ motif: () -> Void) {
@@ -752,7 +764,7 @@ private func wolf(_ c: CGContext) {
     }
 }
 
-private extension CGContext {
+extension CGContext {
     /// A round mandala eye: rings, a crown of petals, an iris and a black pupil with a glint.
     func mandalaEye(_ x: CGFloat, _ y: CGFloat, radius r: CGFloat) {
         let point = p(x, y)
