@@ -12,10 +12,14 @@
 		5BA3817D37525EA6E79A1172 /* ArtCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53BABC0719786141940DB2FA /* ArtCatalog.swift */; };
 		5F90F7E4A91E3E4C548C2E3A /* ColorMixer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A7CC64ED1BFEB92DEFD3E81 /* ColorMixer.swift */; };
 		64DDA95967EF5AD4638AFEC1 /* Language.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52263FD58DD74C32F2B0A2EA /* Language.swift */; };
+		704E244DE3655AB4D58E486A /* ArtPages.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B8E405107608DADF52468E /* ArtPages.swift */; };
 		9CA8890FD1E1F8602898151C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A095BA36CBE3897E0AC490DF /* Assets.xcassets */; };
+		BD3BDFC5557D6293592A206A /* DrawingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD900D35A09FBB818EEE5D9A /* DrawingsView.swift */; };
 		CB1009B02CDE167A7507771E /* CanvasEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0330BE660341A9FFBBB70DD9 /* CanvasEngineTests.swift */; };
 		D784AC12EBACCA6A8D8D9D41 /* MandolinoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26B6F439D61B05B9846FC52B /* MandolinoApp.swift */; };
+		D9EF0C100D6D105DCB7F5EC3 /* DrawingLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4679F99714C2DF78C24CC9D8 /* DrawingLibraryTests.swift */; };
 		EC73408BA96BDD5D542FB9C5 /* CanvasEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13D940CDF5C8A71076176D2E /* CanvasEngine.swift */; };
+		F96D19C76BC659B448CF9F0C /* DrawingLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CEEC30207B6D3E0F586C744 /* DrawingLibrary.swift */; };
 		FD3B66819B611D198F236C4C /* TemplateCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C0C1CF68C629D26D7BD63DF /* TemplateCatalog.swift */; };
 /* End PBXBuildFile section */
 
@@ -43,11 +47,15 @@
 		26B6F439D61B05B9846FC52B /* MandolinoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MandolinoApp.swift; sourceTree = "<group>"; };
 		27CFCDC45D82AB82644AB3FD /* MandolinoTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MandolinoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3C0C1CF68C629D26D7BD63DF /* TemplateCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TemplateCatalog.swift; sourceTree = "<group>"; };
+		4679F99714C2DF78C24CC9D8 /* DrawingLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawingLibraryTests.swift; sourceTree = "<group>"; };
+		4CEEC30207B6D3E0F586C744 /* DrawingLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawingLibrary.swift; sourceTree = "<group>"; };
 		52263FD58DD74C32F2B0A2EA /* Language.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Language.swift; sourceTree = "<group>"; };
 		53BABC0719786141940DB2FA /* ArtCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtCatalog.swift; sourceTree = "<group>"; };
 		6A7CC64ED1BFEB92DEFD3E81 /* ColorMixer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ColorMixer.swift; sourceTree = "<group>"; };
 		6C40D43A5C00D1EC41D2C538 /* Mandolino.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Mandolino.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A095BA36CBE3897E0AC490DF /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		DD900D35A09FBB818EEE5D9A /* DrawingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawingsView.swift; sourceTree = "<group>"; };
+		E1B8E405107608DADF52468E /* ArtPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtPages.swift; sourceTree = "<group>"; };
 		E1EFECF904FF4CE40369FB20 /* MandolinoUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MandolinoUITests.swift; sourceTree = "<group>"; };
 		EF65B75AF663DCC844A63C32 /* MandolinoUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MandolinoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -77,10 +85,13 @@
 			isa = PBXGroup;
 			children = (
 				53BABC0719786141940DB2FA /* ArtCatalog.swift */,
+				E1B8E405107608DADF52468E /* ArtPages.swift */,
 				A095BA36CBE3897E0AC490DF /* Assets.xcassets */,
 				13D940CDF5C8A71076176D2E /* CanvasEngine.swift */,
 				0A4A1A6653BDCC5F0AB55DBF /* ColoringView.swift */,
 				6A7CC64ED1BFEB92DEFD3E81 /* ColorMixer.swift */,
+				4CEEC30207B6D3E0F586C744 /* DrawingLibrary.swift */,
+				DD900D35A09FBB818EEE5D9A /* DrawingsView.swift */,
 				52263FD58DD74C32F2B0A2EA /* Language.swift */,
 				26B6F439D61B05B9846FC52B /* MandolinoApp.swift */,
 				3C0C1CF68C629D26D7BD63DF /* TemplateCatalog.swift */,
@@ -92,6 +103,7 @@
 			isa = PBXGroup;
 			children = (
 				0330BE660341A9FFBBB70DD9 /* CanvasEngineTests.swift */,
+				4679F99714C2DF78C24CC9D8 /* DrawingLibraryTests.swift */,
 			);
 			path = MandolinoTests;
 			sourceTree = "<group>";
@@ -223,9 +235,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				5BA3817D37525EA6E79A1172 /* ArtCatalog.swift in Sources */,
+				704E244DE3655AB4D58E486A /* ArtPages.swift in Sources */,
 				EC73408BA96BDD5D542FB9C5 /* CanvasEngine.swift in Sources */,
 				5F90F7E4A91E3E4C548C2E3A /* ColorMixer.swift in Sources */,
 				2AD024EFB670719839D0264A /* ColoringView.swift in Sources */,
+				F96D19C76BC659B448CF9F0C /* DrawingLibrary.swift in Sources */,
+				BD3BDFC5557D6293592A206A /* DrawingsView.swift in Sources */,
 				64DDA95967EF5AD4638AFEC1 /* Language.swift in Sources */,
 				D784AC12EBACCA6A8D8D9D41 /* MandolinoApp.swift in Sources */,
 				FD3B66819B611D198F236C4C /* TemplateCatalog.swift in Sources */,
@@ -245,6 +260,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				CB1009B02CDE167A7507771E /* CanvasEngineTests.swift in Sources */,
+				D9EF0C100D6D105DCB7F5EC3 /* DrawingLibraryTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

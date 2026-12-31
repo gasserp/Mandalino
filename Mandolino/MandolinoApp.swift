@@ -38,7 +38,8 @@ struct GalleryView: View {
     @State private var openedPageID: String?
     @State private var previewRevisions: [String: Int] = [:]
     @State private var showingSettings = false
-    @State private var ownDrawings: [String] = []
+    @State private var showingDrawings = false
+    @ObservedObject private var library = DrawingLibrary.shared
     @AppStorage(CanvasEngine.finishedPagesKey) private var finishedPagesRaw = ""
 
     struct Page: Identifiable {
@@ -111,17 +112,18 @@ struct GalleryView: View {
             .frame(maxWidth: .infinity)
         }
         .background(Theme.cream)
-        .onAppear { ownDrawings = CanvasEngine.ownDrawingIDs() }
+        .onAppear { library.reload() }
+        .fullScreenCover(isPresented: $showingDrawings) { DrawingsView() }
         .fullScreenCover(item: $selectedPage, onDismiss: {
             // Only the page that was just colored needs a new preview.
             if let openedPageID { previewRevisions[openedPageID, default: 0] += 1 }
-            ownDrawings = CanvasEngine.ownDrawingIDs()
+            library.reload()
         }) { page in
             ColoringView(template: page.template, documentID: page.id)
         }
     }
 
-    // Her own drawings, newest first, after a tile that starts a new one. Each is saved on its own.
+    // Starts a new drawing, shows the newest ones, and opens the page with all of them.
     private var ownDrawingsCard: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
@@ -131,35 +133,48 @@ struct GalleryView: View {
                     .font(.system(size: 17, design: .rounded))
             }
             .foregroundStyle(.white)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
-                    Button { openPage(template: nil, id: CanvasEngine.newOwnDrawingID()) } label: {
-                        VStack(spacing: 6) {
-                            Image(systemName: "plus").font(.system(size: 34, weight: .bold))
-                            Text(L.text("New drawing"))
-                                .font(.system(size: 14, weight: .bold, design: .rounded))
-                                .multilineTextAlignment(.center)
-                        }
-                        .foregroundStyle(Theme.teal)
-                        .frame(width: 110, height: 110)
-                        .background(.white, in: RoundedRectangle(cornerRadius: 16))
+            let columns = Array(repeating: GridItem(.flexible(maximum: 170), spacing: 12), count: 6)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+                Button { openPage(template: nil, id: CanvasEngine.newOwnDrawingID()) } label: {
+                    ownTile(L.text("New drawing")) { Image(systemName: "plus").font(.system(size: 34, weight: .bold)) }
+                }
+                .accessibilityIdentifier("new-drawing")
+                ForEach(library.drawings.prefix(4)) { drawing in
+                    Button { openPage(template: nil, id: drawing.id) } label: {
+                        ArtworkPreview(template: nil, documentID: drawing.id, revision: drawing.revision)
+                            .aspectRatio(1, contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
                     }
-                    .accessibilityIdentifier("new-drawing")
-                    ForEach(ownDrawings, id: \.self) { id in
-                        Button { openPage(template: nil, id: id) } label: {
-                            ArtworkPreview(template: nil, documentID: id, revision: previewRevisions[id, default: 0])
-                                .frame(width: 110, height: 110)
-                                .clipShape(RoundedRectangle(cornerRadius: 16))
-                        }
-                        .accessibilityLabel(L.text("My own magic"))
-                        .accessibilityIdentifier("own-\(id)")
+                    .accessibilityLabel(drawing.entry.name ?? L.text("My own magic"))
+                    .accessibilityIdentifier("own-\(drawing.id)")
+                }
+                Button { showingDrawings = true } label: {
+                    ownTile(L.text("All my drawings")) {
+                        Text("\(library.drawings.count)").font(.system(size: 34, weight: .heavy, design: .rounded))
                     }
                 }
+                .accessibilityLabel("\(L.text("All my drawings")): \(library.drawings.count)")
+                .accessibilityIdentifier("all-drawings")
             }
         }
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.teal.gradient, in: RoundedRectangle(cornerRadius: 26))
+    }
+
+    private func ownTile(_ title: String, @ViewBuilder icon: () -> some View) -> some View {
+        VStack(spacing: 6) {
+            icon()
+            Text(title)
+                .font(.system(size: 14, weight: .bold, design: .rounded))
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.8)
+        }
+        .foregroundStyle(Theme.teal)
+        .padding(6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .aspectRatio(1, contentMode: .fit)
+        .background(.white, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var settings: some View {

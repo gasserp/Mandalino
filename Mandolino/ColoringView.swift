@@ -188,7 +188,7 @@ struct ColoringView: View {
                 engine.save()
                 if engine.errorMessage == nil { dismiss() }
             }
-            Text(template?.localizedTitle ?? L.text("My own magic"))
+            Text(template?.localizedTitle ?? DrawingLibrary.shared.name(of: engine.documentID) ?? L.text("My own magic"))
                 .font(.system(size: 23, weight: .bold, design: .rounded))
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
@@ -251,7 +251,7 @@ struct ColoringView: View {
             } else if confirmingDelete {
                 Text(L.text("Delete this drawing?"))
                     .font(.system(size: 19, weight: .bold, design: .rounded))
-                Text(L.text("It disappears from your drawings and can't be brought back."))
+                Text(L.text("You can bring it back from Recently deleted for 30 days."))
                     .font(.system(size: 15, design: .rounded))
                     .foregroundStyle(Theme.ink.opacity(0.7))
                     .fixedSize(horizontal: false, vertical: true)
@@ -259,7 +259,8 @@ struct ColoringView: View {
                     Button(L.text("Keep drawing")) { confirmingDelete = false }
                         .buttonStyle(.bordered)
                     Button(L.text("Delete"), role: .destructive) {
-                        engine.delete()
+                        engine.save()
+                        DrawingLibrary.shared.delete([engine.documentID])
                         showingMore = false
                         dismiss()
                     }

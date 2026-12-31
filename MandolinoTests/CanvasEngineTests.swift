@@ -418,12 +418,9 @@ final class CanvasEngineTests: XCTestCase {
         engine.undo()
         engine.save()
         XCTAssertTrue(CanvasEngine.ownDrawingIDs().contains(id), "Undo brings it back while still on the page")
-        engine.delete()
+        CanvasEngine.removeFiles(of: id)
         XCTAssertFalse(CanvasEngine.ownDrawingIDs().contains(id))
         XCTAssertFalse(FileManager.default.fileExists(atPath: try CanvasEngine.thumbnailURL(for: id).path))
-        box(engine)
-        engine.save()
-        XCTAssertFalse(CanvasEngine.ownDrawingIDs().contains(id), "Leaving after deleting doesn't save it again")
     }
 
     func testCatalogHasLargeDistinctCollectionsAndEnclosedColorableRegions() {
@@ -432,7 +429,7 @@ final class CanvasEngineTests: XCTestCase {
         for level in Difficulty.allCases where level != .art {
             XCTAssertGreaterThanOrEqual(MandalaTemplate.all.filter { $0.difficulty == level }.count, 24)
         }
-        XCTAssertEqual(MandalaTemplate.all.filter { $0.difficulty == .art }.count, 12, "Six mandalas and six animals")
+        XCTAssertEqual(MandalaTemplate.all.filter { $0.difficulty == .art }.count, 60)
         var outlines = Set<Data>()
         for template in MandalaTemplate.all {
             let detailed = template.difficulty == .expert || template.difficulty == .art
@@ -694,6 +691,91 @@ final class CanvasEngineTests: XCTestCase {
         XCTAssertEqual(pixel(engine, 0.05, 0.05), [255, 255, 255])
     }
 
+    private func brushLine(_ engine: CanvasEngine, _ points: [CGPoint], width: CGFloat = 18, color: PaintColor) {
+        engine.beginStroke()
+        for pair in zip(points, points.dropFirst()) {
+            engine.draw(from: pair.0, to: pair.1, tool: .brush, width: width, color: color)
+        }
+        engine.endStroke()
+    }
+
+    func testRecoloringABrushStrokeLeavesTheStrokesCrossingItAlone() {
+        let green = PaintColor.palette[6], yellow = PaintColor.palette[4]
+        let engine = CanvasEngine(template: nil, restore: false)
+        brushRing(engine, color: blue)
+        brushLine(engine, [CGPoint(x: 0.1, y: 0.5), CGPoint(x: 0.9, y: 0.5)], color: red)
+        engine.fill(at: CGPoint(x: 0.5, y: 0.5), color: green, glitterStyle: .none)
+        XCTAssertEqual(pixel(engine, 0.15, 0.5), [green.red, green.green, green.blue])
+        XCTAssertEqual(pixel(engine, 0.5, 0.25), [blue.red, blue.green, blue.blue], "The ring keeps its color")
+        // The line cuts the ring in two; both halves are still the same stroke.
+        engine.fill(at: CGPoint(x: 0.5, y: 0.25), color: yellow, glitterStyle: .none)
+        XCTAssertEqual(pixel(engine, 0.5, 0.75), [yellow.red, yellow.green, yellow.blue])
+        XCTAssertEqual(pixel(engine, 0.5, 0.5), [green.red, green.green, green.blue], "The line keeps its color")
+        XCTAssertEqual(pixel(engine, 0.5, 0.4), [255, 255, 255])
+        // Nothing of the old colors is left along the edges.
+        let old = engine.paint.indices.filter { $0 % 4 == 0 }.filter {
+            let r = Int(engine.paint[$0]), g = Int(engine.paint[$0 + 1]), b = Int(engine.paint[$0 + 2])
+            return b > r + 20 && b > g + 20 || r > g + 60 && r > b + 60 && g < 120
+        }
+        XCTAssertLessThan(old.count, 40, "No fringe in the old colors")
+    }
+
+    func testStrokesInOneColorAreRecoloredTogetherWhereTheyTouch() {
+        let green = PaintColor.palette[6]
+        let engine = CanvasEngine(template: nil, restore: false)
+        brushLine(engine, [CGPoint(x: 0.2, y: 0.2), CGPoint(x: 0.5, y: 0.5)], color: red)
+        brushLine(engine, [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.8, y: 0.2)], color: red)
+        engine.fill(at: CGPoint(x: 0.3, y: 0.3), color: green, glitterStyle: .none)
+        XCTAssertEqual(pixel(engine, 0.7, 0.3), [green.red, green.green, green.blue])
+    }
+
+    func testDrawingsSavedBeforeStrokesWereToldApartAreSplitByColor() throws {
+        let id = CanvasEngine.newOwnDrawingID()
+        defer { CanvasEngine.removeFiles(of: id) }
+        let engine = CanvasEngine(template: nil, documentID: id, restore: false)
+        brushRing(engine, color: blue)
+        brushLine(engine, [CGPoint(x: 0.1, y: 0.5), CGPoint(x: 0.9, y: 0.5)], color: red)
+        // The way it was saved before: every stroke marked with 1.
+        let old = CanvasSnapshot(size: engine.size, lines: Data(engine.lines), paint: Data(engine.paint),
+                                 glitter: Data(engine.glitterMask), brush: Data(engine.brushMask.map { $0 == 0 ? 0 : 1 }))
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        try (encoder.encode(old) as NSData).compressed(using: .lzfse).write(to: savedFileURL(id, "mandolino"))
+        let reopened = CanvasEngine(template: nil, documentID: id)
+        XCTAssertNil(reopened.errorMessage)
+        XCTAssertEqual(reopened.paint, engine.paint, "Opening it changes nothing she sees")
+        let green = PaintColor.palette[6]
+        reopened.fill(at: CGPoint(x: 0.5, y: 0.5), color: green, glitterStyle: .none)
+        XCTAssertEqual(pixel(reopened, 0.15, 0.5), [green.red, green.green, green.blue])
+        XCTAssertEqual(pixel(reopened, 0.5, 0.25), [blue.red, blue.green, blue.blue])
+    }
+
+    func testNoWhiteHairlineStaysBetweenTouchingBrushStrokes() {
+        for offset in stride(from: 0.017, through: 0.019, by: 0.0005) {
+            let engine = CanvasEngine(template: nil, restore: false)
+            // Two strokes side by side, slightly tilted, that just about touch.
+            brushLine(engine, [CGPoint(x: 0.2, y: 0.4), CGPoint(x: 0.8, y: 0.45)], color: blue)
+            brushLine(engine, [CGPoint(x: 0.2, y: 0.4 + offset), CGPoint(x: 0.8, y: 0.45 + offset)], color: red)
+            // Every pixel no stroke covers must belong to a space big enough to tap.
+            let size = engine.size
+            var seen = engine.brushMask.map { $0 != 0 }, specks = 0
+            for start in seen.indices where !seen[start] {
+                var area = [start], cursor = 0
+                seen[start] = true
+                while cursor < area.count {
+                    let index = area[cursor]; cursor += 1
+                    for next in [index - 1, index + 1, index - size, index + size]
+                        where next >= 0 && next < seen.count && abs(next % size - index % size) <= 1 && !seen[next] {
+                        seen[next] = true
+                        area.append(next)
+                    }
+                }
+                if area.count < CanvasEngine.speckLimit(size: size) { specks += 1 }
+            }
+            XCTAssertEqual(specks, 0, "\(offset)")
+        }
+    }
+
     func testErasedOrWhiteBrushStrokesAreNoWall() {
         let engine = CanvasEngine(template: nil, size: 300, restore: false)
         brushRing(engine, color: PaintColor.palette[19])
@@ -796,7 +878,7 @@ final class CanvasEngineTests: XCTestCase {
         }
         wait(for: [expectation(for: starred, evaluatedWith: nil)], timeout: 10)
         XCTAssertTrue(UserDefaults.standard.bool(forKey: "finishedPagesChecked"))
-        engine.delete()
+        CanvasEngine.removeFiles(of: "flower-2")
         UserDefaults.standard.removeObject(forKey: CanvasEngine.finishedPagesKey)
     }
 
@@ -847,6 +929,75 @@ final class CanvasEngineTests: XCTestCase {
         engine.fill(at: CGPoint(x: 0.3, y: 0.3), color: red, glitterStyle: .none)
         XCTAssertEqual(pixel(engine, 0.5, 0.5), [red.red, red.green, red.blue], "The ring's middle is colored too")
         XCTAssertEqual(pixel(engine, 0.1, 0.1), [255, 255, 255], "The color does not cross the box's line")
+    }
+
+    /// A big circle with a line across it close to its right edge, which cuts off a narrow sliver.
+    private func circleWithSliver() -> CanvasEngine {
+        let engine = CanvasEngine(template: nil, restore: false)
+        for (start, end, tool) in [(CGPoint(x: 0.2, y: 0.2), CGPoint(x: 0.8, y: 0.8), DrawingTool.circle),
+                                   (CGPoint(x: 0.785, y: 0.1), CGPoint(x: 0.785, y: 0.9), .ruler)] {
+            engine.beginStroke()
+            engine.draw(from: start, to: end, tool: tool, width: 6)
+            engine.endStroke()
+        }
+        XCTAssertGreaterThanOrEqual(engine.lines[500 * engine.size + 792], 200)
+        return engine
+    }
+
+    func testSliverCutOffACircleTakesTheColorNextToItUntilSheColorsItHerself() throws {
+        let engine = circleWithSliver()
+        engine.fill(at: CGPoint(x: 0.5, y: 0.5), color: red, glitterStyle: .none)
+        XCTAssertEqual(pixel(engine, 0.792, 0.5), [red.red, red.green, red.blue], "No white sliver is left")
+        XCTAssertEqual(pixel(engine, 0.9, 0.5), [255, 255, 255], "The color does not leave the circle")
+        engine.fill(at: CGPoint(x: 0.5, y: 0.5), color: blue, glitterStyle: .none)
+        XCTAssertEqual(pixel(engine, 0.792, 0.5), [blue.red, blue.green, blue.blue], "It follows a new color")
+        engine.fill(at: CGPoint(x: 0.7925, y: 0.5), color: red, glitterStyle: .none)
+        XCTAssertEqual(pixel(engine, 0.792, 0.5), [red.red, red.green, red.blue])
+        XCTAssertEqual(pixel(engine, 0.5, 0.5), [blue.red, blue.green, blue.blue], "It can still be colored alone")
+        engine.fill(at: CGPoint(x: 0.5, y: 0.5), color: PaintColor.palette[6], glitterStyle: .none)
+        XCTAssertEqual(pixel(engine, 0.792, 0.5), [red.red, red.green, red.blue], "Her own color stays")
+        engine.undo()
+        engine.undo()
+        engine.fill(at: CGPoint(x: 0.5, y: 0.5), color: PaintColor.palette[6], glitterStyle: .none)
+        let green = PaintColor.palette[6]
+        XCTAssertEqual(pixel(engine, 0.792, 0.5), [green.red, green.green, green.blue], "Undo forgets it again")
+    }
+
+    func testFillsLeaveNoWhiteAndNeverCrossOnPagesWithManySlivers() throws {
+        for id in ["unicorn-3", "pig-3", "owl-mosaic-2"] {
+            let template = try XCTUnwrap(MandalaTemplate.all.first { $0.id == id })
+            let page = CanvasEngine(template: template, restore: false)
+            let map = SpaceMap(lines: page.lines, size: page.size)
+            // The middle of the biggest space, and what is another space of a good size.
+            let biggest = try XCTUnwrap(map.sizes.indices.max { map.sizes[$0] < map.sizes[$1] })
+            let start = try XCTUnwrap(map.labels.firstIndex(of: Int32(biggest)))
+            page.fill(at: CGPoint(x: (CGFloat(start % page.size) + 0.5) / CGFloat(page.size),
+                                  y: (CGFloat(start / page.size) + 0.5) / CGFloat(page.size)),
+                      color: red, glitterStyle: .none)
+            let limit = CanvasEngine.sliverLimit(size: page.size)
+            let crossed = map.labels.indices.contains {
+                map.labels[$0] >= 0 && map.labels[$0] != Int32(biggest) && map.sizes[Int(map.labels[$0])] >= limit
+                    && !isWhite(page, $0)
+            }
+            XCTAssertFalse(crossed, "\(id): no color in another space")
+            XCTAssertFalse(map.labels.indices.contains { map.labels[$0] == Int32(biggest) && isWhite(page, $0) }, id)
+        }
+    }
+
+    func testRulerLineStoppingShortOfACircleIsJoinedToIt() {
+        let engine = CanvasEngine(template: nil, restore: false)
+        engine.beginStroke()
+        engine.draw(from: CGPoint(x: 0.2, y: 0.2), to: CGPoint(x: 0.8, y: 0.8), tool: .circle, width: 6)
+        engine.endStroke()
+        engine.beginStroke()
+        engine.draw(from: CGPoint(x: 0.215, y: 0.5), to: CGPoint(x: 0.4, y: 0.6), tool: .ruler, width: 6)
+        engine.draw(from: CGPoint(x: 0.215, y: 0.5), to: CGPoint(x: 0.785, y: 0.5), tool: .ruler, width: 6)
+        engine.endStroke()
+        engine.fill(at: CGPoint(x: 0.5, y: 0.35), color: red, glitterStyle: .none)
+        XCTAssertEqual(pixel(engine, 0.5, 0.65), [255, 255, 255], "The line splits the circle in two")
+        engine.undo()
+        engine.undo()
+        XCTAssertGreaterThan(engine.lines[500 * engine.size + 210], 240, "Undo removes the join with the line")
     }
 
     private func resized(_ image: UIImage) -> UIImage {

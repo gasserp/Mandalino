@@ -202,8 +202,11 @@ struct CanvasSnapshot: Codable {
     let lines: Data
     let paint: Data
     let glitter: Data?
-    /// Where brush strokes are (1), which fills don't cross. Missing in drawings saved before.
+    /// Where brush strokes are (not 0), which fills don't cross. Missing in drawings saved before.
     var brush: Data? = nil
+    /// Where she colored a space herself (1), not along with the space next to it. Missing in drawings
+    /// saved before.
+    var own: Data? = nil
 }
 
 enum CanvasStorageError: LocalizedError {
@@ -297,15 +300,23 @@ final class CanvasEngine: ObservableObject {
     private(set) var paint: [UInt8]
     private(set) var glitterMask: [UInt8]
     /// Pixels painted with the brush. A fill stops at them like at a black outline, so a shape drawn
-    /// with the brush can be filled inside.
+    /// with the brush can be filled inside. Strokes made one after another in the same paint share a
+    /// number from 1 to 255, which tells them apart from the strokes they cross.
     private(set) var brushMask: [UInt8]
+    /// Pixels she colored herself, by tapping their own space or with the brush. A sliver colored this
+    /// way keeps its color when the space next to it is filled.
+    private var ownMask: [UInt8]
     private(set) var sparklePoints: [CGPoint] = []
     private var originalLines: [UInt8]
     private var outlineImage: CGImage?
     private var undoStack: [CanvasSnapshot] = []
     private var redoStack: [CanvasSnapshot] = []
     private var strokeBase: CanvasSnapshot?
-    /// The points of the pencil line being drawn, so its ends can be joined when it is finished.
+    /// The paint of the last brush stroke and its number in `brushMask`.
+    private var brushPaint: (key: String, number: UInt8)?
+    /// Whether the stroke being drawn left paint.
+    private var brushed = false
+    /// The points of the pencil or ruler line being drawn, so its ends can be joined when it is finished.
     private var pencilStroke: (points: [CGPoint], width: CGFloat, symmetry: Int)?
     private var saveTask: Task<Void, Never>?
     // Shared by all pages so the old-format conversion and a page's own saves never interleave.
@@ -324,6 +335,7 @@ final class CanvasEngine: ObservableObject {
         paint = [UInt8](repeating: 255, count: size * size * 4)
         glitterMask = [UInt8](repeating: 0, count: size * size)
         brushMask = [UInt8](repeating: 0, count: size * size)
+        ownMask = brushMask
         renderOriginal()
         if restore {
             do {
@@ -341,10 +353,12 @@ final class CanvasEngine: ObservableObject {
                     guard saved.size == size, saved.lines.count == size * size,
                           saved.paint.count == size * size * 4,
                           saved.glitter == nil || saved.glitter?.count == size * size,
-                          saved.brush == nil || saved.brush?.count == size * size else {
+                          saved.brush == nil || saved.brush?.count == size * size,
+                          saved.own == nil || saved.own?.count == size * size else {
                         throw CanvasStorageError.invalidDrawing
                     }
                     apply(saved)
+                    splitStrokesByColor()
                 }
             } catch {
                 errorMessage = error.localizedDescription
@@ -355,7 +369,7 @@ final class CanvasEngine: ObservableObject {
 
     private var snapshot: CanvasSnapshot {
         CanvasSnapshot(size: size, lines: Data(lines), paint: Data(paint), glitter: Data(glitterMask),
-                       brush: Data(brushMask))
+                       brush: Data(brushMask), own: Data(ownMask))
     }
 
     private func apply(_ state: CanvasSnapshot) {
@@ -364,6 +378,10 @@ final class CanvasEngine: ObservableObject {
         paint = Array(state.paint)
         glitterMask = state.glitter.map(Array.init) ?? [UInt8](repeating: 0, count: size * size)
         brushMask = state.brush.map(Array.init) ?? [UInt8](repeating: 0, count: size * size)
+        // Slivers were only ever colored by tapping them when drawings didn't keep track of it yet.
+        ownMask = state.own.map(Array.init) ?? (0..<size * size).map { i in
+            paint[i * 4] == 255 && paint[i * 4 + 1] == 255 && paint[i * 4 + 2] == 255 ? 0 : 1
+        }
     }
 
     /// White paint on white paper is invisible, so it is no wall for a fill and clears one instead.
@@ -453,7 +471,8 @@ final class CanvasEngine: ObservableObject {
             var edge: [Int32] = []
             var minX = seed % size, maxX = minX, minY = seed / size, maxY = minY
             // Connectivity comes from outlines and brush strokes, not from other paint: filled and glitter
-            // regions remain recolorable. A fill started on a brush stroke recolors that stroke.
+            // regions remain recolorable. A fill started on a brush stroke recolors that stroke, also where
+            // others cross it, and leaves those as they are.
             let onBrush = brushMask[seed]
             let brush = brushMask
             lines.withUnsafeBufferPointer { lineBuffer in
@@ -462,11 +481,11 @@ final class CanvasEngine: ObservableObject {
                         q[0] = Int32(seed); seen[seed] = true; count = 1
                         var cursor = 0
                         func visit(_ next: Int) {
-                            guard !seen[next], brush[next] == onBrush else { return }
+                            guard !seen[next], onBrush == 0 ? brush[next] == 0 : brush[next] != 0 else { return }
                             if lineBuffer[next] >= 200 {
                                 seen[next] = true
                                 q[count] = Int32(next); count += 1
-                            } else if distance[next] == 0 {
+                            } else if distance[next] == 0 && brush[next] == onBrush {
                                 distance[next] = 1
                                 edge.append(Int32(next))
                             }
@@ -474,8 +493,10 @@ final class CanvasEngine: ObservableObject {
                         while cursor < count {
                             let index = Int(q[cursor]); cursor += 1
                             let px = index % size, py = index / size
-                            if px < minX { minX = px } else if px > maxX { maxX = px }
-                            if py < minY { minY = py } else if py > maxY { maxY = py }
+                            if brush[index] == onBrush {
+                                if px < minX { minX = px } else if px > maxX { maxX = px }
+                                if py < minY { minY = py } else if py > maxY { maxY = py }
+                            }
                             if px > 0 { visit(index - 1) }
                             if px + 1 < size { visit(index + 1) }
                             if py > 0 { visit(index - size) }
@@ -484,7 +505,10 @@ final class CanvasEngine: ObservableObject {
                     }
                 }
             }
-            edge = Self.surroundings(edge, size: size, line: line, brush: brush, onBrush: onBrush, inSpace: visited,
+            let space = queue[..<count].filter { brush[Int($0)] == onBrush }
+            let roomy = space.contains { Self.fitsFinger(Int($0), line: line, size: size) }
+            edge = Self.surroundings(edge, size: size, line: line, brush: brush, onBrush: onBrush, own: ownMask,
+                                 sliverLimit: roomy ? Self.sliverLimit(size: size) : 0, inSpace: visited,
                                  distance: &distance, rivalDistance: &rivalDistance, speck: &speck)
             let bounds = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
             let style = glitterStyle.rawValue
@@ -500,12 +524,16 @@ final class CanvasEngine: ObservableObject {
                         paintBuffer[offset] = rgb.0; paintBuffer[offset + 1] = rgb.1
                         paintBuffer[offset + 2] = rgb.2; paintBuffer[offset + 3] = 255
                     }
-                    for i in 0..<count { paintPixel(Int(queue[i])) }
+                    for index in space { paintPixel(Int(index)) }
                     for index in edge { paintPixel(Int(index)) }
                 }
             }
+            let own: UInt8 = Self.paintsWhite(color, options) ? 0 : 1
+            for index in space { ownMask[Int(index)] = own }
+            for index in edge { ownMask[Int(index)] = 0 }
+            if onBrush != 0 { cleanEdge(of: space, onBrush: onBrush) }
             if onBrush != 0 && Self.paintsWhite(color, options) {
-                for i in 0..<count { brushMask[Int(queue[i])] = 0 }
+                for index in space { brushMask[Int(index)] = 0 }
                 for index in edge { brushMask[Int(index)] = 0 }
             }
         }
@@ -514,12 +542,159 @@ final class CanvasEngine: ObservableObject {
         return true
     }
 
+    /// The soft edge of a brush stroke lies on the pixels next to it, mixed with what is there. When the
+    /// stroke gets another color, those pixels take the color behind them, so no rim of the old one stays.
+    private func cleanEdge(of stroke: [Int32], onBrush: UInt8) {
+        func neighbors(_ index: Int) -> [Int] {
+            let x = index % size, y = index / size
+            return [x > 0 ? index - 1 : -1, x + 1 < size ? index + 1 : -1,
+                    y > 0 ? index - size : -1, y + 1 < size ? index + size : -1].filter { $0 >= 0 }
+        }
+        // The pixels around the stroke, each with a pixel of the stroke next to it.
+        var rims: [Int: Int] = [:]
+        for index in stroke {
+            let i = Int(index)
+            // Most pixels lie inside the stroke.
+            if i >= size && i < brushMask.count - size && brushMask[i - 1] == onBrush && brushMask[i + 1] == onBrush
+                && brushMask[i - size] == onBrush && brushMask[i + size] == onBrush { continue }
+            for rim in neighbors(i) where brushMask[rim] != onBrush && lines[rim] >= 200 { rims[rim] = i }
+        }
+        // Pixels with clean paint behind them first, then the ones next to those.
+        for _ in 0..<3 {
+            let cleaned = rims.compactMap { rim, _ in
+                neighbors(rim).first { brushMask[$0] == brushMask[rim] && lines[$0] >= 200 && rims[$0] == nil }
+                    .map { (rim, $0) }
+            }
+            for (rim, behind) in cleaned {
+                copyPaint(from: behind, to: rim)
+                rims[rim] = nil
+            }
+        }
+        // What is left is walled in by strokes, so it goes with this one.
+        for (rim, index) in rims {
+            copyPaint(from: index, to: rim)
+            brushMask[rim] = onBrush
+        }
+    }
+
+    private func copyPaint(from source: Int, to index: Int) {
+        for channel in 0..<3 { paint[index * 4 + channel] = paint[source * 4 + channel] }
+        glitterMask[index] = glitterMask[source]
+        ownMask[index] = ownMask[source]
+    }
+
+    /// Where two brush strokes just touch, specks and hairlines between them stay unpainted, too small to
+    /// ever tap. They become part of the stroke next to them.
+    private func closeSpecksBetweenStrokes() {
+        let limit = Self.speckLimit(size: size)
+        // Which area each pixel was reached from (its first pixel, plus 1).
+        var reached = [Int32](repeating: 0, count: size * size)
+        var area: [Int] = []
+        for start in 0..<size * size where reached[start] == 0 && brushMask[start] == 0 && lines[start] >= 200 {
+            area.removeAll(keepingCapacity: true)
+            area.append(start)
+            let number = Int32(start + 1)
+            var cursor = 0, open = false, next: Int?
+            reached[start] = number
+            while cursor < area.count && area.count < limit && !open {
+                let index = area[cursor]; cursor += 1
+                let x = index % size, y = index / size
+                for (inside, neighbor) in [(x > 0, index - 1), (x + 1 < size, index + 1),
+                                           (y > 0, index - size), (y + 1 < size, index + size)] where inside {
+                    if brushMask[neighbor] != 0 {
+                        next = next ?? neighbor
+                    } else if lines[neighbor] >= 200 && reached[neighbor] == 0 {
+                        reached[neighbor] = number
+                        area.append(neighbor)
+                    } else if reached[neighbor] != number {
+                        // A line, or the rest of a bigger space: not only strokes around it.
+                        open = true
+                    }
+                }
+            }
+            guard !open, area.count < limit, let next else { continue }
+            for index in area {
+                copyPaint(from: next, to: index)
+                brushMask[index] = brushMask[next]
+            }
+        }
+    }
+
+    /// Drawings saved before strokes were told apart have 1 for all of them. Gives the strokes in each
+    /// color, and each kind of glitter, a number of their own. What she sees does not change.
+    private func splitStrokesByColor() {
+        guard brushMask.contains(1), !brushMask.contains(where: { $0 > 1 }) else { return }
+        func color(_ index: Int) -> Int {
+            Int(paint[index * 4]) << 16 | Int(paint[index * 4 + 1]) << 8 | Int(paint[index * 4 + 2])
+        }
+        let strokes = brushMask.indices.filter { brushMask[$0] != 0 }
+        var counts: [Int: Int] = [:]
+        for index in strokes where glitterMask[index] == 0 { counts[color(index), default: 0] += 1 }
+        // Colors only found along the edges, where two strokes mix, are too rare to be a stroke.
+        let colors = counts.filter { $0.value >= size * size / 10_000 }.sorted { $0.value > $1.value }.prefix(200)
+        let numbers = Dictionary(uniqueKeysWithValues: colors.enumerated().map { ($1.key, UInt8($0 + 2)) })
+        var mixed: [Int] = []
+        for index in strokes {
+            if glitterMask[index] != 0 {
+                brushMask[index] = 240 + glitterMask[index]
+            } else if let number = numbers[color(index)] {
+                brushMask[index] = number
+            } else {
+                mixed.append(index)
+            }
+        }
+        // An edge goes with the stroke next to it.
+        for _ in 0..<3 {
+            mixed = mixed.filter { index in
+                let x = index % size, y = index / size
+                for (inside, next) in [(x > 0, index - 1), (x + 1 < size, index + 1),
+                                       (y > 0, index - size), (y + 1 < size, index + size)]
+                    where inside && brushMask[next] > 1 {
+                    brushMask[index] = brushMask[next]
+                    return false
+                }
+                return true
+            }
+        }
+    }
+
+    /// The number for a stroke in this paint: the last stroke's if the paint is the same, else one that
+    /// no stroke on the page has.
+    private func brushNumber(_ color: PaintColor, _ glitter: GlitterStyle, _ options: PaintOptions) -> UInt8 {
+        let second = options.secondColor
+        let key = "\(color.red),\(color.green),\(color.blue)|\(color.isMetallic)|\(glitter.rawValue)|\(options.effect.rawValue)"
+            + (options.effect == .solid ? "" : "|\(second.red),\(second.green),\(second.blue)|\(options.direction.rawValue)")
+        if let brushPaint, brushPaint.key == key { return brushPaint.number }
+        var used = [Bool](repeating: false, count: 256)
+        for number in brushMask { used[Int(number)] = true }
+        // With all numbers taken, sharing one only matters for strokes that touch.
+        let number = (1...255).first { !used[$0] }.map { UInt8($0) } ?? (brushPaint.map { $0.number % 255 + 1 } ?? 1)
+        brushPaint = (key, number)
+        return number
+    }
+
     /// How far, in pixels, a fill goes on past its space into the lines and specks around it.
     static let edgeReach = 32
 
     /// White areas smaller than this (40 pixels on a page) are specks, too small to tap, that go with
     /// the space nearest to them.
     static func speckLimit(size: Int) -> Int { max(1, size * size / 25_000) }
+
+    /// White areas up to this size that are nowhere wide enough for a finger are slivers, like the piece a
+    /// line cuts off a circle or the petals of a tiny flower. They go with the space nearest to them too,
+    /// unless she colored them herself. Only a space that is not a sliver itself brings slivers along, and
+    /// longer thin spaces, like a narrow ring, stay spaces of their own.
+    static func sliverLimit(size: Int) -> Int { max(1, size * size / 1000) }
+
+    /// Whether the white around a pixel is wide enough for a finger: 5 pixels on a page in every direction.
+    private static func fitsFinger(_ index: Int, line: [UInt8], size: Int) -> Bool {
+        let reach = max(1, size / 200), x = index % size, y = index / size
+        guard x >= reach, y >= reach, x + reach < size, y + reach < size else { return false }
+        return (1...reach).allSatisfy {
+            line[index - $0] >= 200 && line[index + $0] >= 200
+                && line[index - $0 * size] >= 200 && line[index + $0 * size] >= 200
+        }
+    }
 
     /// The pixels past a filled space that take its color too, so no white is left between the colors:
     /// - A line's soft edge pixels are part of the line, so the fill stops before them; left white, they
@@ -530,10 +705,11 @@ final class CanvasEngine: ObservableObject {
     ///   could never be filled, and some have no white pixel to tap at all.
     /// So each pixel around the space (line or speck, a speck as a whole) goes to the space nearest to
     /// it: where two spaces meet, the line between them is split down the middle. A line's far side is
-    /// always nearer to the space there, so color never shows across a line.
+    /// always nearer to the space there, so color never shows across a line. A speck as near to two spaces
+    /// goes to the one filled last. Slivers count as specks here.
     /// `ring` is the pixels next to the space, each with a `distance` of 1.
     private static func surroundings(_ ring: [Int32], size: Int, line: [UInt8], brush: [UInt8], onBrush: UInt8,
-                                     inSpace: [Bool], distance: inout [UInt8], rivalDistance: inout [UInt8],
+                                     own: [UInt8], sliverLimit: Int, inSpace: [Bool], distance: inout [UInt8], rivalDistance: inout [UInt8],
                                      speck: inout [UInt8]) -> [Int32] {
         let reach = UInt8(edgeReach), limit = speckLimit(size: size)
         var band = ring, rivals: [Int32] = [], touched: [Int32] = []
@@ -545,14 +721,17 @@ final class CanvasEngine: ObservableObject {
             if y > 0 { body(index - size) }
             if y + 1 < size { body(index + size) }
         }
-        // Tells a speck (1) from another space (2) by its size, looking no further than the limit.
+        // Tells a speck or sliver (1) from another space (2), looking no further than the limit.
         func classify(_ start: Int) {
             var area = [Int32(start)]
             speck[start] = 3
-            var cursor = 0
-            while cursor < area.count && area.count < limit {
+            // Reaching a part already known to be another space means this is the rest of that space.
+            var cursor = 0, partOfSpace = false
+            while cursor < area.count && area.count < max(limit, sliverLimit) && !partOfSpace {
                 forEachNeighbor(Int(area[cursor])) { next in
-                    if speck[next] == 0 && !inSpace[next] && line[next] >= 200 && brush[next] == onBrush {
+                    if speck[next] == 2 {
+                        partOfSpace = true
+                    } else if speck[next] == 0 && !inSpace[next] && line[next] >= 200 && brush[next] == onBrush {
                         speck[next] = 3
                         area.append(Int32(next))
                     }
@@ -560,7 +739,9 @@ final class CanvasEngine: ObservableObject {
                 cursor += 1
             }
             touched += area
-            if area.count < limit {
+            let small = !partOfSpace && (area.count < limit || area.count < sliverLimit
+                && !area.contains { own[Int($0)] != 0 || fitsFinger(Int($0), line: line, size: size) })
+            if small {
                 for index in area { speck[Int(index)] = 1; speckOf[index] = specks.count }
                 specks.append(area)
             } else {
@@ -618,7 +799,7 @@ final class CanvasEngine: ObservableObject {
         var claimed: [Int32] = []
         for index in band where line[Int(index)] > 40 {
             let d = distance[Int(index)], rival = rivalDistance[Int(index)]
-            if d <= reach && (rival == 0 || d < rival) { claimed.append(index) }
+            if d <= reach && (rival == 0 || d < rival || d == rival && speck[Int(index)] == 1) { claimed.append(index) }
         }
         for index in band + rivals + touched {
             distance[Int(index)] = 0; rivalDistance[Int(index)] = 0; speck[Int(index)] = 0
@@ -735,6 +916,7 @@ final class CanvasEngine: ObservableObject {
     func beginStroke() {
         strokeBase = snapshot
         pencilStroke = nil
+        brushed = false
     }
 
     func draw(from start: CGPoint, to end: CGPoint, tool: DrawingTool, width: CGFloat,
@@ -754,6 +936,7 @@ final class CanvasEngine: ObservableObject {
             lines = Array(strokeBase.lines)
             outlineImage = nil
         }
+        if tool == .ruler, strokeBase != nil { pencilStroke = ([start, end], width, symmetry) }
         if tool == .pencil, strokeBase != nil {
             var stroke = pencilStroke ?? ([start], width, symmetry)
             stroke.points.append(end)
@@ -849,8 +1032,8 @@ final class CanvasEngine: ObservableObject {
                                            width: diameter, height: diameter))
         }
         let bounds = CGRect(x: 0, y: 0, width: size, height: size)
-        let wall: UInt8 = Self.paintsWhite(color, options) ? 0 : 1
-        if erasing { outlineImage = nil }
+        let number = erasing || Self.paintsWhite(color, options) ? 0 : brushNumber(color, glitterStyle, options)
+        if erasing { outlineImage = nil } else if number != 0 { brushed = true }
         for y in minY...maxY {
             for x in minX...maxX {
                 let index = y * size + x
@@ -861,6 +1044,7 @@ final class CanvasEngine: ObservableObject {
                     paint[index * 4] = 255; paint[index * 4 + 1] = 255; paint[index * 4 + 2] = 255
                     glitterMask[index] = 0
                     brushMask[index] = 0
+                    ownMask[index] = 0
                     continue
                 }
                 let base = Self.shine(options.sample(color: color, x: x, y: y, size: size, bounds: bounds),
@@ -873,8 +1057,9 @@ final class CanvasEngine: ObservableObject {
                 }
                 blend(rgb.0, channel: 0); blend(rgb.1, channel: 1); blend(rgb.2, channel: 2)
                 glitterMask[index] = glitterStyle.rawValue
+                ownMask[index] = number == 0 ? 0 : 1
                 // Only the stroke's solid middle: a fill still reaches into its soft edge.
-                if amount >= 128 { brushMask[index] = wall }
+                if amount >= 128 { brushMask[index] = number }
             }
         }
     }
@@ -903,6 +1088,7 @@ final class CanvasEngine: ObservableObject {
             joinPencilEnds(stroke.points, width: stroke.width, symmetry: stroke.symmetry, before: strokeBase.lines)
         }
         self.strokeBase = nil
+        if brushed { closeSpecksBetweenStrokes() }
         guard Data(lines) != strokeBase.lines || Data(paint) != strokeBase.paint ||
               Data(glitterMask) != strokeBase.glitter else { return }
         checkpoint(strokeBase)
@@ -997,6 +1183,7 @@ final class CanvasEngine: ObservableObject {
         paint = [UInt8](repeating: 255, count: size * size * 4)
         glitterMask = [UInt8](repeating: 0, count: size * size)
         brushMask = [UInt8](repeating: 0, count: size * size)
+        ownMask = brushMask
         renderOriginal()
         changed()
     }
@@ -1074,25 +1261,31 @@ final class CanvasEngine: ObservableObject {
         template == nil && lines == originalLines && !paint.contains { $0 != 255 } && !glitterMask.contains { $0 != 0 }
     }
 
-    /// Set once the drawing is deleted, so leaving the page doesn't save it again.
-    private(set) var deleted = false
-
-    func delete() {
-        deleted = true
-        dirty = false
-        saveTask?.cancel()
-        let documentID = documentID
-        Self.saveQueue.sync { Self.removeFiles(of: documentID) }
+    /// Copies a saved drawing's files, so the copy can be changed without touching the original.
+    static func duplicateFiles(of documentID: String, as newID: String) throws {
+        try saveQueue.sync {
+            for pathExtension in fileExtensions {
+                let source = try fileURL(documentID, pathExtension)
+                guard FileManager.default.fileExists(atPath: source.path) else { continue }
+                let copy = try fileURL(newID, pathExtension)
+                try FileManager.default.copyItem(at: source, to: copy)
+                // A copy keeps the original's date; as a new drawing it belongs at the top.
+                try FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: copy.path)
+            }
+        }
     }
 
-    private static func removeFiles(of documentID: String) {
-        for pathExtension in ["mandolino", "json", "png"] {
+    private static let fileExtensions = ["mandolino", "json", "png"]
+
+    /// Removes a drawing for good.
+    static func removeFiles(of documentID: String) {
+        for pathExtension in fileExtensions {
             if let url = try? fileURL(documentID, pathExtension) { try? FileManager.default.removeItem(at: url) }
         }
     }
 
     private func saveInBackground() {
-        guard dirty, !deleted else { return }
+        guard dirty else { return }
         let state = snapshot, image = image, documentID = documentID, savingRevision = revision
         let empty = isEmptyOwnDrawing
         Self.saveQueue.async { [weak self] in
@@ -1111,7 +1304,7 @@ final class CanvasEngine: ObservableObject {
     }
 
     func save() {
-        guard dirty, !deleted else { return }
+        guard dirty else { return }
         do {
             let state = snapshot, image = image, empty = isEmptyOwnDrawing
             try Self.saveQueue.sync {
@@ -1189,7 +1382,10 @@ final class CanvasEngine: ObservableObject {
 
     /// Saved own drawings, most recently changed first. A new drawing she leaves empty is never saved,
     /// so it does not show up here.
-    static func ownDrawingIDs() -> [String] {
+    static func ownDrawingIDs() -> [String] { ownDrawings().map(\.id) }
+
+    /// Saved own drawings with the time each was last changed, newest first.
+    static func ownDrawings() -> [(id: String, changed: Date)] {
         guard let folder = try? drawingsFolder(),
               let files = try? FileManager.default.contentsOfDirectory(
                   at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return [] }
@@ -1200,7 +1396,7 @@ final class CanvasEngine: ObservableObject {
             let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             newest[id] = max(newest[id] ?? .distantPast, date ?? .distantPast)
         }
-        return newest.sorted { $0.value > $1.value }.map(\.key)
+        return newest.sorted { $0.value > $1.value }.map { (id: $0.key, changed: $0.value) }
     }
 
     static func preview(template: MandalaTemplate?, documentID: String? = nil, side: CGFloat = 300) throws -> UIImage {

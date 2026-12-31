@@ -46,7 +46,8 @@ final class MandolinoUITests: XCTestCase {
         app.launch()
         let ownDrawings = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'own-'"))
         XCTAssertTrue(app.buttons["new-drawing"].waitForExistence(timeout: 10))
-        let before = ownDrawings.count
+        // The start page shows only the newest drawings, so count them on its All my drawings button.
+        let before = drawingCount(in: app)
         app.buttons["new-drawing"].tap()
         let canvas = app.descendants(matching: .any)["drawing-canvas"]
         XCTAssertTrue(canvas.waitForExistence(timeout: 10))
@@ -61,12 +62,12 @@ final class MandolinoUITests: XCTestCase {
         screenshot("Free draw filled shape")
         app.buttons["pages"].tap()
         XCTAssertTrue(app.buttons["new-drawing"].waitForExistence(timeout: 5))
-        XCTAssertEqual(ownDrawings.count, before + 1, "The new drawing is kept next to the earlier ones")
+        XCTAssertEqual(drawingCount(in: app), before + 1, "The new drawing is kept next to the earlier ones")
         app.buttons["new-drawing"].tap()
         XCTAssertTrue(canvas.waitForExistence(timeout: 10))
         app.buttons["pages"].tap()
         XCTAssertTrue(app.buttons["new-drawing"].waitForExistence(timeout: 5))
-        XCTAssertEqual(ownDrawings.count, before + 1, "An empty new drawing is not kept")
+        XCTAssertEqual(drawingCount(in: app), before + 1, "An empty new drawing is not kept")
         app.terminate()
         app.launch()
         XCTAssertTrue(app.buttons["new-drawing"].waitForExistence(timeout: 10))
@@ -80,12 +81,93 @@ final class MandolinoUITests: XCTestCase {
             .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["undo"].isEnabled)
         screenshot("Restored free drawing")
-        let kept = ownDrawings.count
+        let kept = before + 1
         app.buttons["more"].tap()
         app.buttons["delete-drawing"].tap()
         app.buttons["confirm-delete"].tap()
         XCTAssertTrue(app.buttons["new-drawing"].waitForExistence(timeout: 5))
-        XCTAssertEqual(ownDrawings.count, kept - 1, "A deleted drawing is gone from the gallery")
+        XCTAssertEqual(drawingCount(in: app), kept - 1, "A deleted drawing is gone from the gallery")
+    }
+
+    func testLibraryAlbumNameSearchSelectDeleteAndRestore() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestEnglish"]
+        app.launch()
+        XCTAssertTrue(app.buttons["all-drawings"].waitForExistence(timeout: 20))
+        app.buttons["all-drawings"].tap()
+        // A new album, and a drawing started inside it.
+        let album = "Album \(Int.random(in: 1000...9999))"
+        XCTAssertTrue(app.buttons["new-album"].waitForExistence(timeout: 5))
+        app.buttons["new-album"].tap()
+        let albumName = app.textFields["album-name"]
+        XCTAssertTrue(albumName.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["save-album"].isEnabled, "An album needs a name")
+        albumName.tap()
+        albumName.typeText(album)
+        app.buttons["save-album"].tap()
+        XCTAssertTrue(app.buttons["album-\(album)"].waitForExistence(timeout: 5))
+        app.buttons["album-\(album)"].tap()
+        app.buttons["library-new-drawing"].tap()
+        let canvas = app.descendants(matching: .any)["drawing-canvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        app.buttons["tool-brush"].tap()
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.2))
+            .press(forDuration: 0.1, thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.8)))
+        app.buttons["pages"].tap()
+        let drawings = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'drawing-free-draw'"))
+        XCTAssertTrue(app.buttons["library-new-drawing"].waitForExistence(timeout: 5))
+        XCTAssertEqual(drawings.count, 1, "A drawing started in an album stays in it")
+        // Name it, then find it by that name among all drawings.
+        let id = drawings.firstMatch.identifier.dropFirst("drawing-".count)
+        app.buttons["actions-\(id)"].tap()
+        app.buttons["Name"].tap()
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.typeText("Zebra \(album)")
+        app.alerts.buttons["Save"].tap()
+        app.buttons["shelf-all"].tap()
+        let search = app.textFields["library-search"]
+        search.tap()
+        search.typeText("zebra \(album)")
+        XCTAssertEqual(drawings.count, 1, "Search finds the drawing by its name")
+        screenshot("Library search")
+        // Select it, delete it, and bring it back from Recently deleted.
+        app.buttons["library-select"].tap()
+        app.buttons["drawing-\(id)"].tap()
+        XCTAssertEqual(app.staticTexts["selected-count"].label, "1 selected")
+        app.buttons["selected-delete"].tap()
+        XCTAssertEqual(drawings.count, 0)
+        app.buttons["shelf-deleted"].tap()
+        XCTAssertTrue(app.buttons["drawing-\(id)"].waitForExistence(timeout: 5), "A deleted drawing is kept for a while")
+        app.buttons["drawing-\(id)"].tap()
+        app.alerts.buttons["Bring back"].tap()
+        app.buttons["album-\(album)"].tap()
+        XCTAssertTrue(app.buttons["drawing-\(id)"].waitForExistence(timeout: 5), "It comes back into its album")
+        screenshot("Restored into album")
+        app.buttons["change-album"].tap()
+        app.buttons["delete-album"].tap()
+        app.alerts.buttons["Delete album"].tap()
+        XCTAssertTrue(app.buttons["drawing-\(id)"].waitForExistence(timeout: 5), "Deleting an album keeps its drawings")
+        XCTAssertFalse(app.buttons["album-\(album)"].exists)
+    }
+
+    func testArtThemesOpenAndFill() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-UITestEnglish"]
+        app.launch()
+        XCTAssertTrue(app.buttons["difficulty-art"].waitForExistence(timeout: 20))
+        app.buttons["difficulty-art"].tap()
+        let unicorn = app.buttons["template-art-unicorn"]
+        for _ in 0..<8 where !(unicorn.exists && unicorn.isHittable) { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(unicorn.isHittable)
+        screenshot("Art themes")
+        unicorn.tap()
+        let canvas = app.descendants(matching: .any)["drawing-canvas"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 10))
+        pickColor(10, in: app)
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.45)).tap()
+        XCTAssertTrue(app.buttons["undo"].isEnabled)
+        screenshot("Unicorn page")
     }
 
     func testLandscapeAnimalColoringAndRotation() {
@@ -266,6 +348,11 @@ final class MandolinoUITests: XCTestCase {
         pickColor(10, in: app)
         XCTAssertTrue(show("effect-solid", in: app).isSelected,
                       "Picking a color after a pattern paints plain color again")
+    }
+
+    /// How many own drawings there are, from the start page's "All my drawings: 12" button.
+    private func drawingCount(in app: XCUIApplication) -> Int {
+        Int(app.buttons["all-drawings"].label.split(separator: " ").last ?? "") ?? -1
     }
 
     /// Returns the tray button with this identifier, first switching the drawer (colors or magic) that holds it.
