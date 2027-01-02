@@ -358,6 +358,7 @@ final class CanvasEngine: ObservableObject {
                         throw CanvasStorageError.invalidDrawing
                     }
                     apply(saved)
+                    addMissingOutlines()
                     splitStrokesByColor()
                 }
             } catch {
@@ -382,6 +383,15 @@ final class CanvasEngine: ObservableObject {
         ownMask = state.own.map(Array.init) ?? (0..<size * size).map { i in
             paint[i * 4] == 255 && paint[i * 4 + 1] == 255 && paint[i * 4 + 2] == 255 ? 0 : 1
         }
+    }
+
+    /// A page saved before a small gap in its outline was closed gets the missing piece of line, or
+    /// fills would still run through the gap. Pages whose whole design has changed since stay as saved.
+    private func addMissingOutlines() {
+        let missing = lines.indices.filter { originalLines[$0] < 200 && lines[$0] >= 200 }
+        guard !missing.isEmpty, missing.count <= size * size / 1000 else { return }
+        for index in lines.indices { lines[index] = min(lines[index], originalLines[index]) }
+        outlineImage = nil
     }
 
     /// White paint on white paper is invisible, so it is no wall for a fill and clears one instead.
@@ -506,9 +516,11 @@ final class CanvasEngine: ObservableObject {
                 }
             }
             let space = queue[..<count].filter { brush[Int($0)] == onBrush }
-            let roomy = space.contains { Self.fitsFinger(Int($0), line: line, size: size) }
-            edge = Self.surroundings(edge, size: size, line: line, brush: brush, onBrush: onBrush, own: ownMask,
-                                 sliverLimit: roomy ? Self.sliverLimit(size: size) : 0, inSpace: visited,
+            // The background never takes slivers: they belong to the shape they were cut off from.
+            let background = minX == 0 || minY == 0 || maxX == size - 1 || maxY == size - 1
+            let roomy = !background && space.contains { Self.fitsFinger(Int($0), line: line, size: size) }
+            edge = Self.surroundings(edge, size: size, line: line, original: originalLines, brush: brush,
+                                 onBrush: onBrush, own: ownMask, sliverLimit: roomy ? Self.sliverLimit(size: size) : 0, inSpace: visited,
                                  distance: &distance, rivalDistance: &rivalDistance, speck: &speck)
             let bounds = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
             let style = glitterStyle.rawValue
@@ -680,10 +692,12 @@ final class CanvasEngine: ObservableObject {
     /// the space nearest to them.
     static func speckLimit(size: Int) -> Int { max(1, size * size / 25_000) }
 
-    /// White areas up to this size that are nowhere wide enough for a finger are slivers, like the piece a
-    /// line cuts off a circle or the petals of a tiny flower. They go with the space nearest to them too,
-    /// unless she colored them herself. Only a space that is not a sliver itself brings slivers along, and
-    /// longer thin spaces, like a narrow ring, stay spaces of their own.
+    /// White areas up to this size that are nowhere wide enough for a finger are slivers when a line she drew
+    /// cut them off, like the piece a line cuts off a circle. They go with the space nearest to them too,
+    /// unless she colored them herself. The page's own small shapes, like the petals of a tiny flower, are
+    /// meant to be colored, so they are never slivers: color would spill into them from outside. Only a space
+    /// that is neither a sliver itself nor the background brings slivers along, and longer thin spaces, like
+    /// a narrow ring, stay spaces of their own.
     static func sliverLimit(size: Int) -> Int { max(1, size * size / 1000) }
 
     /// Whether the white around a pixel is wide enough for a finger: 5 pixels on a page in every direction.
@@ -708,8 +722,8 @@ final class CanvasEngine: ObservableObject {
     /// always nearer to the space there, so color never shows across a line. A speck as near to two spaces
     /// goes to the one filled last. Slivers count as specks here.
     /// `ring` is the pixels next to the space, each with a `distance` of 1.
-    private static func surroundings(_ ring: [Int32], size: Int, line: [UInt8], brush: [UInt8], onBrush: UInt8,
-                                     own: [UInt8], sliverLimit: Int, inSpace: [Bool], distance: inout [UInt8], rivalDistance: inout [UInt8],
+    private static func surroundings(_ ring: [Int32], size: Int, line: [UInt8], original: [UInt8],
+                                     brush: [UInt8], onBrush: UInt8, own: [UInt8], sliverLimit: Int, inSpace: [Bool], distance: inout [UInt8], rivalDistance: inout [UInt8],
                                      speck: inout [UInt8]) -> [Int32] {
         let reach = UInt8(edgeReach), limit = speckLimit(size: size)
         var band = ring, rivals: [Int32] = [], touched: [Int32] = []
@@ -720,6 +734,14 @@ final class CanvasEngine: ObservableObject {
             if x + 1 < size { body(index + 1) }
             if y > 0 { body(index - size) }
             if y + 1 < size { body(index + size) }
+        }
+        // Whether a line she drew, not only the page's own outline, runs along an area.
+        func cutByHerLine(_ area: [Int32]) -> Bool {
+            area.contains { index in
+                var found = false
+                forEachNeighbor(Int(index)) { if line[$0] < 200 && original[$0] >= 200 { found = true } }
+                return found
+            }
         }
         // Tells a speck or sliver (1) from another space (2), looking no further than the limit.
         func classify(_ start: Int) {
@@ -740,7 +762,8 @@ final class CanvasEngine: ObservableObject {
             }
             touched += area
             let small = !partOfSpace && (area.count < limit || area.count < sliverLimit
-                && !area.contains { own[Int($0)] != 0 || fitsFinger(Int($0), line: line, size: size) })
+                && !area.contains { own[Int($0)] != 0 || fitsFinger(Int($0), line: line, size: size) }
+                && cutByHerLine(area))
             if small {
                 for index in area { speck[Int(index)] = 1; speckOf[index] = specks.count }
                 specks.append(area)

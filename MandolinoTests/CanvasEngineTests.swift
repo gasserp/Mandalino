@@ -963,25 +963,95 @@ final class CanvasEngineTests: XCTestCase {
         XCTAssertEqual(pixel(engine, 0.792, 0.5), [green.red, green.green, green.blue], "Undo forgets it again")
     }
 
-    func testFillsLeaveNoWhiteAndNeverCrossOnPagesWithManySlivers() throws {
-        for id in ["unicorn-3", "pig-3", "owl-mosaic-2"] {
-            let template = try XCTUnwrap(MandalaTemplate.all.first { $0.id == id })
-            let page = CanvasEngine(template: template, restore: false)
-            let map = SpaceMap(lines: page.lines, size: page.size)
-            // The middle of the biggest space, and what is another space of a good size.
-            let biggest = try XCTUnwrap(map.sizes.indices.max { map.sizes[$0] < map.sizes[$1] })
-            let start = try XCTUnwrap(map.labels.firstIndex(of: Int32(biggest)))
-            page.fill(at: CGPoint(x: (CGFloat(start % page.size) + 0.5) / CGFloat(page.size),
-                                  y: (CGFloat(start / page.size) + 0.5) / CGFloat(page.size)),
-                      color: red, glitterStyle: .none)
-            let limit = CanvasEngine.sliverLimit(size: page.size)
-            let crossed = map.labels.indices.contains {
-                map.labels[$0] >= 0 && map.labels[$0] != Int32(biggest) && map.sizes[Int(map.labels[$0])] >= limit
-                    && !isWhite(page, $0)
+    /// Every white space of a page, also the ones SpaceMap leaves out, as its pixels. Specks don't count.
+    private func spaces(_ engine: CanvasEngine) -> [[Int]] {
+        let size = engine.size
+        var seen = engine.lines.map { $0 < 200 }, spaces: [[Int]] = []
+        for start in seen.indices where !seen[start] {
+            var area = [start], cursor = 0
+            seen[start] = true
+            while cursor < area.count {
+                let index = area[cursor], x = index % size, y = index / size
+                cursor += 1
+                for (inside, next) in [(x > 0, index - 1), (x + 1 < size, index + 1),
+                                       (y > 0, index - size), (y + 1 < size, index + size)] where inside && !seen[next] {
+                    seen[next] = true
+                    area.append(next)
+                }
             }
-            XCTAssertFalse(crossed, "\(id): no color in another space")
-            XCTAssertFalse(map.labels.indices.contains { map.labels[$0] == Int32(biggest) && isWhite(page, $0) }, id)
+            if area.count >= CanvasEngine.speckLimit(size: size) { spaces.append(area) }
         }
+        return spaces
+    }
+
+    private func page(_ id: String) throws -> CanvasEngine {
+        CanvasEngine(template: try XCTUnwrap(MandalaTemplate.all.first { $0.id == id }), restore: false)
+    }
+
+    private func fill(_ engine: CanvasEngine, _ index: Int, _ color: PaintColor) {
+        engine.fill(at: CGPoint(x: (CGFloat(index % engine.size) + 0.5) / CGFloat(engine.size),
+                                y: (CGFloat(index / engine.size) + 0.5) / CGFloat(engine.size)),
+                    color: color, glitterStyle: .none)
+    }
+
+    func testFillsNeverSpillIntoThePagesSmallShapes() throws {
+        for id in ["unicorn-3", "pig-3", "owl-mosaic-2", "art-house", "art-feather", "art-paisley", "art-sun", "art-deer"] {
+            let page = try page(id)
+            let spaces = spaces(page)
+            // The background, and the biggest space inside the picture.
+            let background = try XCTUnwrap(spaces.firstIndex { $0[0] == 0 })
+            let biggest = try XCTUnwrap(spaces.indices.filter { $0 != background }.max { spaces[$0].count < spaces[$1].count })
+            fill(page, spaces[background][0], blue)
+            fill(page, spaces[biggest][0], red)
+            for (number, space) in spaces.enumerated() {
+                let white = space.filter { isWhite(page, $0) }.count
+                let place = "\(id): the space at (\(space[0] % page.size), \(space[0] / page.size))"
+                if number == background || number == biggest {
+                    XCTAssertEqual(white, 0, "\(place) is filled completely")
+                } else {
+                    XCTAssertEqual(white, space.count, "\(place) was not tapped and stays white")
+                }
+            }
+        }
+    }
+
+    private let meadowPages = ["art-house", "art-castle", "art-fairy-house", "art-hedgehog", "art-mushrooms",
+                               "art-snail", "art-sunflower", "art-tree"]
+
+    func testTheSkyDoesNotRunIntoTheGround() throws {
+        for id in meadowPages {
+            let page = try page(id)
+            page.fill(at: CGPoint(x: 0.002, y: 0.002), color: blue, glitterStyle: .none)
+            for x in [0.002, 0.5, 0.998] {
+                XCTAssertEqual(pixel(page, x, 0.995), [255, 255, 255], "\(id): the ground stays white")
+            }
+            XCTAssertEqual(pixel(page, 0.998, 0.5), [blue.red, blue.green, blue.blue], id)
+        }
+    }
+
+    func testPageSavedWithAGapInItsGroundLineGetsTheMissingPiece() throws {
+        let id = "art-snail"
+        let restore = try preserveSavedFiles(of: id)
+        defer { restore() }
+        let current = try page(id)
+        let size = current.size
+        // As it was saved when the line ended short of the page's edges.
+        var lines = current.lines
+        for y in 900..<950 { for x in Array(0..<26) + Array(975..<size) { lines[y * size + x] = 255 } }
+        XCTAssertNotEqual(lines, current.lines)
+        let saved = CanvasSnapshot(size: size, lines: Data(lines), paint: Data(current.paint), glitter: nil)
+        try JSONEncoder().encode(saved).write(to: savedFileURL(id, "json"))
+        let reopened = CanvasEngine(template: current.template)
+        XCTAssertNil(reopened.errorMessage)
+        XCTAssertEqual(reopened.lines, current.lines)
+    }
+
+    func testTheBackgroundDoesNotTakeASliverCutOffAShape() {
+        let engine = circleWithSliver()
+        engine.fill(at: CGPoint(x: 0.5, y: 0.5), color: red, glitterStyle: .none)
+        engine.fill(at: CGPoint(x: 0.05, y: 0.5), color: blue, glitterStyle: .none)
+        engine.fill(at: CGPoint(x: 0.95, y: 0.5), color: blue, glitterStyle: .none)
+        XCTAssertEqual(pixel(engine, 0.792, 0.5), [red.red, red.green, red.blue], "It keeps the circle's color")
     }
 
     func testRulerLineStoppingShortOfACircleIsJoinedToIt() {

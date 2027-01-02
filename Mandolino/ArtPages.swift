@@ -99,6 +99,8 @@ private extension CGContext {
 
     /// A strip of ground with tufts of grass.
     func meadow(_ y: CGFloat) {
+        // On to the page's edges, so the sky and the ground are two spaces.
+        for (inner, edge) in [(CGFloat(30), CGFloat(-10)), (970, 1010)] { segment(p(inner, y + 20), p(edge, y + 25), width: bold) }
         shape(curve([p(30, y + 20), p(250, y - 8), p(500, y + 8), p(750, y - 8), p(970, y + 20)]), width: bold)
         for x in stride(from: CGFloat(70), to: 960, by: 110) {
             for lean: CGFloat in [-0.45, 0, 0.45] {
